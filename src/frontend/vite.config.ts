@@ -16,7 +16,7 @@
 */
 import Components from 'unplugin-vue-components/vite';
 import { fileURLToPath, URL } from 'url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import VitePluginHtmlEnv from 'vite-plugin-html-env';
 import monacoEditorPlugin from 'vite-plugin-monaco-editor';
 
@@ -53,9 +53,23 @@ const wrapHtmlEnvPlugin = (options: HtmlEnvPluginOptions) => {
   return plugin;
 };
 
+const parseAllowedHosts = (raw: string | undefined) => {
+  const source = (raw || '[]').trim().replace(/^\[|\]$/g, '');
+  return source
+    .split(',')
+    .map(host => host.trim().replace(/^['"]|['"]$/g, ''))
+    .filter(Boolean);
+};
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'ALLOWED_');
   const isDevelopment = mode === 'development';
+  // 主工作区不设置该变量，端口仍是 8082。worktree 的 npm run dev 会注入。
+  const worktreeDevPort = Number(process.env.WORKTREE_DEV_PORT);
+  const devPort = Number.isInteger(worktreeDevPort) && worktreeDevPort > 0 ? worktreeDevPort : 8082;
+  // .env.local 的 ALLOWED_HOSTS，写法同 ['a', 'b']。未配置时仍允许。
+  const allowedHosts = parseAllowedHosts(env.ALLOWED_HOSTS);
 
   return {
     // logLevel: 'error',
@@ -116,8 +130,16 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
+      host: '0.0.0.0',
       https: {},
-      port: 8082,
+      // HTTPS 下页面请求不校验 Host，WebSocket 仍校验。
+      // 用 devcloud 域名访问时握手会 400，客户端再去连 localhost 的自签名证书，页面就会一直刷新。
+      allowedHosts: allowedHosts.length > 0 ? allowedHosts : true,
+      ws: {
+        protocol: 'wss',
+        clientPort: devPort,
+      },
+      port: devPort,
       strictPort: true,
     },
   };
